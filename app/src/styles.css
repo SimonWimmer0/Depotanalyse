@@ -151,3 +151,19 @@ tfoot td { border-bottom: 0; }
   .positions th:nth-child(2), .positions td:nth-child(2), .positions th:nth-child(4), .positions td:nth-child(4) { display: none; }
   .wbar { display: none; }
 }
+
+/* Durchschau */
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .78rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.funds td .btn { margin-left: 4px; }
+input.search { width: 260px; max-width: 100%; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--surface-2); }
+tr.detail td { background: var(--surface-2); padding-left: 24px; }
+.titles td:first-child { min-width: 200px; }
+@media (max-width: 560px) {
+  .top-inner { flex-wrap: wrap; gap: 4px 12px; padding-top: 10px; }
+  .tabs { order: 3; width: 100%; }
+  .tabs button { flex: 1; padding: 10px 6px; }
+}

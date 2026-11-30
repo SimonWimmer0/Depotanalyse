@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { ImportPanel } from "./ui/ImportPanel";
 import { ReviewTable } from "./ui/ReviewTable";
 import { Overview } from "./ui/Overview";
-import { mergeRows, usePositions } from "./state";
+import { LookThrough } from "./ui/LookThrough";
+import { mergeRows, useFunds, usePositions } from "./state";
 
-type Tab = "import" | "overview";
+type Tab = "import" | "overview" | "lookthrough";
 
 export function App() {
   const [positions, setPositions] = usePositions();
+  const [funds, setFunds, fundsSaveError] = useFunds();
   const [tab, setTab] = useState<Tab>(positions.length ? "overview" : "import");
   const [ocrTotal, setOcrTotal] = useState(0);
   const [theme, setTheme] = useState<string>(() => {
@@ -38,6 +40,7 @@ export function App() {
           <nav className="tabs" role="tablist">
             <button role="tab" aria-selected={tab === "import"} className={tab === "import" ? "on" : ""} onClick={() => setTab("import")}>Import</button>
             <button role="tab" aria-selected={tab === "overview"} className={tab === "overview" ? "on" : ""} onClick={() => setTab("overview")}>Übersicht</button>
+            <button role="tab" aria-selected={tab === "lookthrough"} className={tab === "lookthrough" ? "on" : ""} onClick={() => setTab("lookthrough")}>Durchschau</button>
           </nav>
           <button className="theme" onClick={() => setTheme(effective === "dark" ? "light" : "dark")} aria-label="Hell/Dunkel umschalten" title="Hell/Dunkel">
             {effective === "dark" ? "☀" : "☾"}
@@ -54,11 +57,13 @@ export function App() {
               <div className="row end"><button className="btn primary" onClick={() => setTab("overview")}>Zur Übersicht →</button></div>
             )}
           </>
-        ) : (
+        ) : tab === "overview" ? (
           <Overview positions={positions} theme={effective} />
+        ) : (
+          <LookThrough positions={positions} funds={funds} setFunds={setFunds} saveError={fundsSaveError} theme={effective} />
         )}
         <footer className="foot muted small">
-          Phase 1 · Durchschau in Fonds und ETFs folgt in Phase 2 · Keine Gewähr für die Richtigkeit der Erkennung.
+          Phase 2 · Durchschau nur mit echten Anbieterdaten · Keine Gewähr für die Richtigkeit der Erkennung.
         </footer>
       </main>
     </>

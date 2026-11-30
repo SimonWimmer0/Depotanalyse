@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { inferAssetClass } from "./core/portfolio";
 import type { ParsedRow, Position } from "./core/types";
+import type { FundData } from "./core/fundTypes";
 
 const KEY = "depotanalyse.v2";
 
@@ -49,4 +50,36 @@ export function mergeRows(current: Position[], rows: ParsedRow[]): Position[] {
     else next.push(toPosition(r));
   }
   return next;
+}
+
+const FUNDS_KEY = "depotanalyse.funds.v1";
+
+function loadFunds(): FundData[] {
+  try {
+    const d = JSON.parse(localStorage.getItem(FUNDS_KEY) ?? "[]");
+    return Array.isArray(d) ? d : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Geladene Fondsdaten, lokal im Browser gespeichert */
+export function useFunds() {
+  const [funds, setFunds] = useState<FundData[]>(loadFunds);
+  const [saveError, setSaveError] = useState("");
+  useEffect(() => {
+    try { localStorage.setItem(FUNDS_KEY, JSON.stringify(funds)); setSaveError(""); }
+    catch { setSaveError("Der Browser-Speicher ist voll. Die Fondsdaten gelten nur bis zum Neuladen der Seite."); }
+  }, [funds]);
+  return [funds, setFunds, saveError] as const;
+}
+
+/** ISIN → Fondsdaten; bei mehreren Dateien für dieselbe ISIN gilt die mit dem jüngsten Stand */
+export function fundIndex(funds: FundData[]): Map<string, FundData> {
+  const m = new Map<string, FundData>();
+  for (const f of funds) for (const i of f.isins) {
+    const old = m.get(i);
+    if (!old || old.asOf < f.asOf) m.set(i, f);
+  }
+  return m;
 }

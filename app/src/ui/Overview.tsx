@@ -68,7 +68,7 @@ export function Overview({ positions, theme }: { positions: Position[]; theme: s
   );
 }
 
-function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
+export function Kpi({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="kpi">
       <div className="kpi-label">{label}</div>
@@ -78,7 +78,7 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub?: string
   );
 }
 
-function Breakdown({ title, data, total, note, theme }: { title: string; data: [string, number][]; total: number; note?: string; theme: string }) {
+export function Breakdown({ title, data, total, note, theme }: { title: string; data: [string, number][]; total: number; note?: string; theme: string }) {
   return (
     <section className="card">
       <h2>{title}</h2>
