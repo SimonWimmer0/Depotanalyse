@@ -58,7 +58,10 @@
   }
   function renderThumbs() {
     $("#thumbs").innerHTML = state.images.map(img =>
-      `<figure class="thumb"><img src="${img.dataUrl}" alt="Screenshot"><button class="x" data-id="${img.id}" title="Entfernen" aria-label="Screenshot entfernen">×</button></figure>`).join("");
+      `<figure class="thumb"><img src="${img.dataUrl}" alt="Screenshot" title="Zum Vergrößern antippen"><button class="x" data-id="${img.id}" title="Entfernen" aria-label="Screenshot entfernen">×</button></figure>`).join("");
+    $$("#thumbs img").forEach(im => im.addEventListener("click", () => {
+      $("#lightboxImg").src = im.src; $("#lightbox").showModal();
+    }));
     $$("#thumbs .x").forEach(b => b.addEventListener("click", () => {
       state.images = state.images.filter(i => i.id !== +b.dataset.id); renderThumbs();
     }));
@@ -98,7 +101,7 @@
     return new Promise(resolve => {
       const img = new Image();
       img.onload = () => {
-        const scale = img.width < 1000 ? 2 : 1;
+        const scale = Math.min(3, Math.max(1, 1800 / img.width));
         const c = document.createElement("canvas");
         c.width = img.width * scale; c.height = img.height * scale;
         const ctx = c.getContext("2d");
@@ -143,24 +146,35 @@
           logger: m => { if (m.status === "recognizing text") prog.value = (step + m.progress) / (n * 2); }
         });
         let textRows = "", textBlocks = "";
+        const layoutFound = [];
         try {
           for (let i = 0; i < n; i++) {
             status.textContent = `Texterkennung Bild ${i + 1} von ${n} …`;
             const src = await preprocess(state.images[i].dataUrl);
-            // Durchgang 1: zeilenweise (Name, Stück, Wert in einer Zeile)
+            // Durchgang 1: verstreuter Text mit Wortpositionen (für Tabellen mit Spalten)
+            await worker.setParameters({ tessedit_pageseg_mode: "11" });
+            const r1 = await worker.recognize(src);
+            textBlocks += r1.data.text + "\n";
+            const words = (r1.data.words || []).map(w => ({ t: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
+            layoutFound.push(...P.parseLayout(words));
+            step++;
+            // Durchgang 2: zeilenweise (Name, Stück, Wert in einer Zeile)
             await worker.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" });
             textRows += (await worker.recognize(src)).data.text + "\n";
             step++;
-            // Durchgang 2: automatische Blöcke, findet kleine ISIN-Zeilen besser
-            await worker.setParameters({ tessedit_pageseg_mode: "3" });
-            textBlocks += (await worker.recognize(src)).data.text + "\n";
-            step++;
           }
         } finally { await worker.terminate(); }
-        $("#rawText").textContent = textRows + "\n----- Blöcke -----\n" + textBlocks;
-        found = P.parseText(textRows);
+        $("#rawText").textContent = textRows + "\n----- Einzelwörter -----\n" + textBlocks;
+        state.ocrTotal = P.findTotal(textRows + "\n" + textBlocks);
+        let textFound = P.parseText(textRows);
         const alt = P.parseText(textBlocks);
-        if (alt.length > found.length) found = alt;
+        if (alt.length > textFound.length) textFound = alt;
+        P.chooseColumn(textFound, state.ocrTotal);
+        // Tabellen-Erkennung bevorzugen, wenn sie ähnlich viele Positionen findet
+        const dedup = new Map();
+        layoutFound.forEach(p => { const k = p.isin || p.name.toLowerCase() + "|" + p.value; if (!dedup.has(k)) dedup.set(k, p); });
+        const layoutList = [...dedup.values()];
+        found = layoutList.length >= 2 || !textFound.length ? layoutList : textFound;
         P.attachIsins(found, P.harvestIsins(textBlocks + "\n" + textRows));
       }
       if (!found.length) {
@@ -181,6 +195,8 @@
     }
   });
 
+  $("#lightbox").addEventListener("click", () => $("#lightbox").close());
+
   // ---------- Positionen ----------
   function addPositions(list) {
     list.forEach(p => {
@@ -189,7 +205,8 @@
       state.positions.push({
         id: uid++, name: p.name || p.isin || "Neue Position", isin: p.isin || "",
         value: +p.value || 0, type: p.type || "", regionOverride: "", sectorOverride: "",
-        aiRegion: p.aiRegion || "", aiSector: p.aiSector || ""
+        aiRegion: p.aiRegion || "", aiSector: p.aiSector || "",
+        cands: (p.cands || []).length > 1 ? p.cands : undefined
       });
     });
     renderTable(); save();
@@ -224,6 +241,7 @@
   });
   $("#btnClear").addEventListener("click", () => {
     if (!state.positions.length) return;
+    state.ocrTotal = 0;
     const backup = state.positions;
     state.positions = []; renderTable(); save();
     toast("Alle Positionen gelöscht.");
@@ -275,12 +293,23 @@
         <td data-label="Art"><select class="in-type">${opt(D.TYPES, p.type, "Auto: " + c.type)}</select></td>
         <td data-label="Region"><select class="in-region">${opt(D.REGIONS, p.regionOverride, autoRegion)}</select></td>
         <td data-label="Branche"><select class="in-sector">${opt(D.SECTORS, p.sectorOverride, autoSector)}</select></td>
-        <td data-label="Wert (€)" class="num"><input class="in-value num" inputmode="decimal" value="${p.value ? fmtEur2(p.value) : ""}" placeholder="0,00"></td>
+        <td data-label="Wert (€)" class="num"><input class="in-value num" inputmode="decimal" value="${p.value ? fmtEur2(p.value) : ""}" placeholder="0,00">${
+          p.cands ? `<div class="cands" title="Andere Zahlen aus derselben Zeile. Antippen, um sie als Wert zu übernehmen.">${p.cands.map((v, i) => `<button class="cand${v === +p.value ? " on" : ""}" data-i="${i}">${fmtEur2(v)}</button>`).join("")}</div>` : ""}</td>
         <td data-label="Anteil" class="num share">${total ? fmtPct((+p.value || 0) / total) : "–"}</td>
         <td><button class="icon-btn del" title="Position löschen" aria-label="Position löschen">🗑</button></td>
       </tr>`;
     }).join("");
     $("#sumValue").textContent = fmtEur2(total) + " €";
+    const tc = $("#totalCheck");
+    if (state.ocrTotal > 0 && state.positions.length) {
+      const diff = Math.abs(total - state.ocrTotal) / state.ocrTotal;
+      tc.hidden = false;
+      tc.className = "total-check " + (diff < 0.02 ? "ok" : "warn");
+      tc.innerHTML = diff < 0.02
+        ? `✓ Die Summe passt zum Depotwert im Screenshot (${fmtEur2(state.ocrTotal)} €).`
+        : `Im Screenshot steht ein Depotwert von <strong>${fmtEur2(state.ocrTotal)} €</strong>, die Positionen ergeben ${fmtEur2(total)} €. Bitte die Werte prüfen. Unter jedem Wert stehen die anderen erkannten Zahlen der Zeile zum Antippen. <button class="link" id="dismissTotal">Ausblenden</button>`;
+      const d = $("#dismissTotal"); if (d) d.onclick = () => { state.ocrTotal = 0; renderTable(); };
+    } else tc.hidden = true;
     $("#emptyHint").hidden = state.positions.length > 0;
     $("#posTable").hidden = state.positions.length === 0;
 
@@ -292,6 +321,17 @@
       $(".in-region", tr).addEventListener("change", e => { p.regionOverride = e.target.value; renderTable(); save(); });
       $(".in-sector", tr).addEventListener("change", e => { p.sectorOverride = e.target.value; renderTable(); save(); });
       $(".in-value", tr).addEventListener("change", e => { const v = P.parseAmount(e.target.value); p.value = isNaN(v) ? 0 : v; renderTable(); save(); });
+      $$(".cand", tr).forEach(b => b.addEventListener("click", () => {
+        const i = +b.dataset.i;
+        p.value = p.cands[i]; renderTable(); save();
+        const same = state.positions.filter(x => x !== p && x.cands && x.cands.length === p.cands.length);
+        if (same.length) {
+          const t = $("#toast");
+          t.innerHTML = `Wert geändert. <button class="link" id="applyCol">Diese Spalte für alle ${same.length + 1} Zeilen übernehmen</button>`;
+          t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 8000);
+          $("#applyCol").onclick = () => { same.forEach(x => x.value = x.cands[i]); renderTable(); save(); t.classList.remove("show"); };
+        }
+      }));
       $(".del", tr).addEventListener("click", () => { state.positions = state.positions.filter(x => x !== p); renderTable(); save(); });
     });
   }
@@ -382,15 +422,77 @@
     breakdownTable("#tblSector", sec, a.total);
     breakdownTable("#tblClass", cls, a.total);
 
-    const max = top.weight;
-    $("#barsPositions").innerHTML = a.items.map(i => `
-      <div class="bar-row" title="${esc(i.name)}">
-        <div class="bar-label"><span class="bar-name">${esc(i.name)}</span><span class="bar-meta">${esc(i.profileLabel || i.type)}</span></div>
-        <div class="bar-track"><div class="bar-fill" style="width:${(i.weight / max) * 100}%"></div></div>
-        <div class="bar-val">${fmtPct(i.weight)}<span class="muted"> · ${fmtEur(+i.value)}</span></div>
-      </div>`).join("");
+    renderPositionsView(a);
 
     renderInsights(a);
+  }
+
+  // ---------- Einzelpositionen: Depot oder durchgerechnet ----------
+  let posView = "depot";
+  $$(".seg-btn").forEach(btn => btn.addEventListener("click", () => {
+    posView = btn.dataset.view;
+    $$(".seg-btn").forEach(x => x.classList.toggle("active", x === btn));
+    renderPositionsView(analyze());
+  }));
+
+  function lookThrough(a) {
+    const HD = window.DEPOT_HOLDINGS;
+    const byIsin = {};
+    for (const k in HD.TITLES) if (HD.TITLES[k][1]) byIsin[HD.TITLES[k][1]] = k;
+    const map = new Map();
+    const add = (key, name, w, kind) => {
+      if (!map.has(key)) map.set(key, { name, direct: 0, via: 0, funds: new Set() });
+      const e = map.get(key); e[kind] += w.v; if (w.fund) e.funds.add(w.fund);
+    };
+    let restEq = 0, other = {};
+    a.items.forEach(i => {
+      if (i.cls === "Aktien" && i.type === "Aktie") {
+        const k = byIsin[i.isin];
+        add(k || i.isin || i.name.toLowerCase(), k ? HD.TITLES[k][0] : i.name, { v: i.weight }, "direct");
+        return;
+      }
+      const h = HD.BY_PROFILE[i.profileKey];
+      if (i.cls === "Aktien" && h) {
+        let covered = 0;
+        for (const k in h) { add(k, HD.TITLES[k][0], { v: i.weight * h[k] / 100, fund: i.name }, "via"); covered += h[k] / 100; }
+        restEq += i.weight * Math.max(0, 1 - covered);
+      } else if (i.cls === "Aktien") restEq += i.weight;
+      else other[i.cls] = (other[i.cls] || 0) + i.weight;
+    });
+    const list = [...map.values()].map(e => ({ ...e, total: e.direct + e.via })).sort((x, y) => y.total - x.total);
+    return { list, restEq, other };
+  }
+
+  function renderPositionsView(a) {
+    const look = posView === "look";
+    $("#lookNote").hidden = !look; $("#lookLegend").hidden = !look; $("#lookRest").hidden = !look;
+    if (!look) {
+      const max = a.items[0].weight;
+      $("#barsPositions").innerHTML = a.items.map(i => `
+        <div class="bar-row" title="${esc(i.name)}">
+          <div class="bar-label"><span class="bar-name">${esc(i.name)}</span><span class="bar-meta">${esc(i.profileLabel || i.type)}</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${(i.weight / max) * 100}%"></div></div>
+          <div class="bar-val">${fmtPct(i.weight)}<span class="muted"> · ${fmtEur(+i.value)}</span></div>
+        </div>`).join("");
+      return;
+    }
+    const lt = lookThrough(a);
+    const top = lt.list.slice(0, 30);
+    const max = top.length ? top[0].total : 1;
+    $("#barsPositions").innerHTML = top.map(e => {
+      const src = [e.direct > 0 ? "direkt " + fmtPct(e.direct, 2) : "", e.via > 0 ? `über ${e.funds.size} Fonds ${fmtPct(e.via, 2)}` : ""].filter(Boolean).join(" + ");
+      return `<div class="bar-row" title="${esc(e.name)}${e.funds.size ? " – enthalten in: " + esc([...e.funds].join(", ")) : ""}">
+        <div class="bar-label"><span class="bar-name">${esc(e.name)}</span><span class="bar-meta">${esc(src)}</span></div>
+        <div class="bar-track"><div class="bar-fill direct" style="width:${(e.direct / max) * 100}%"></div><div class="bar-fill via" style="width:${(e.via / max) * 100}%"></div></div>
+        <div class="bar-val">${fmtPct(e.total, 2)}<span class="muted"> · ${fmtEur(e.total * a.total)}</span></div>
+      </div>`;
+    }).join("") || `<p class="muted">Keine Aktien oder Aktienfonds im Depot.</p>`;
+    const shown = top.reduce((x, e) => x + e.total, 0);
+    const parts = [`Die ${top.length} größten Titel machen zusammen ${fmtPct(shown)} des Depots aus.`];
+    if (lt.restEq > 0.001) parts.push(`${fmtPct(lt.restEq)} verteilen sich auf viele kleinere Aktien in den Fonds.`);
+    const o = Object.entries(lt.other).filter(([, v]) => v > 0.001).map(([k, v]) => `${k} ${fmtPct(v)}`);
+    if (o.length) parts.push(`Nicht in Einzeltitel aufgeteilt: ${o.join(", ")}.`);
+    $("#lookRest").textContent = parts.join(" ");
   }
 
   // ---------- Hinweise (regelbasiert) ----------
@@ -424,6 +526,10 @@
     const overlapKeys = a.items.filter(i => ["world", "allworld", "sp500", "usa", "nasdaq"].includes(i.profileKey));
     if (overlapKeys.length >= 2) add("info", "Überschneidungen zwischen ETFs", `${overlapKeys.map(i => i.profileLabel).join(", ")} enthalten zu großen Teilen dieselben Unternehmen (z. B. Apple, Microsoft, NVIDIA). Mehr ETFs bedeuten hier nicht automatisch mehr Streuung.`);
     if (a.items.length > 25) add("info", "Viele Positionen", `Mit ${a.items.length} Positionen wird das Depot unübersichtlich. Oft lässt sich die gleiche Streuung mit wenigen breiten ETFs erreichen.`);
+
+    const lt = lookThrough(a);
+    const bigLook = lt.list.filter(e => e.total > 0.05 && e.via > 0);
+    if (bigLook.length) add("info", "Versteckte Schwerpunkte in Fonds", `Über alle Fonds und direkten Aktien zusammen ${bigLook.length > 1 ? "machen" : "macht"} ${bigLook.map(e => `${e.name} ${fmtPct(e.total)}`).join(", ")} des Depots aus (Näherung). Siehe Einzelpositionen, Ansicht „In Fonds enthalten“.`);
 
     const unk = a.sectors["Unbekannt"] || 0;
     if (unk > 0.03) add("todo", "Branche nicht zugeordnet", `${fmtPct(unk)} des Depots konnten keiner Branche zugeordnet werden. Lege die Branche im Import-Schritt fest, damit die Auswertung stimmt.`);

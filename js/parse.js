@@ -38,9 +38,21 @@
 
   // Typische OCR-Verwechslungen in ISINs reparieren.
   // Akzeptiert wird: gültige Prüfziffer, bevorzugt eine ISIN aus der eigenen Datenbank.
-  const CONF = { O: "0", Q: "0", D: "0", "0": "O", S: "5", "5": "S", E: "8", B: "8", "8": "B", I: "1", L: "1", "1": "I", Z: "2", "2": "Z", G: "6", "6": "G", T: "7" };
+  const CONF = { O: ["0", "Q"], Q: ["0", "O"], D: ["0"], "0": ["O", "Q", "D"], S: ["5"], "5": ["S"], E: ["8"], B: ["8"], "8": ["B"], I: ["1"], L: ["1"], "1": ["I", "L"], Z: ["2"], "2": ["Z"], G: ["6"], "6": ["G"], T: ["7"] };
   function fixIsin(raw) {
     const s = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const known = x => D.FUNDS[x] || D.STOCKS[x];
+    const r = fixIsinOne(s);
+    if (r && known(r)) return r;
+    // Länderkürzel-Verwechslungen (J/I, 0/O am Anfang)
+    for (const alt of [s.replace(/^J/, "I"), s.replace(/^I/, "J"), s.replace(/^1/, "I"), s.replace(/^L/, "I")]) {
+      if (alt === s) continue;
+      const r2 = fixIsinOne(alt);
+      if (r2 && known(r2)) return r2;
+    }
+    return r;
+  }
+  function fixIsinOne(s) {
     if (s.length !== 12) return null;
     const known = x => D.FUNDS[x] || D.STOCKS[x];
     if (isinValid(s) && known(s)) return s;
@@ -49,11 +61,14 @@
     const toD = { O: "0", Q: "0", D: "0", I: "1", L: "1", S: "5", B: "8", E: "8", Z: "2", G: "6", T: "7" };
     const cc = s.slice(0, 2).split("").map(c => toL[c] || c).join("");
     const chk = toD[s[11]] || s[11];
+    // häufigster Fall: O/Q/D statt 0 im Mittelteil
+    const zeros = cc + s.slice(2, 11).replace(/[OQD]/g, "0") + chk;
+    if (isinValid(zeros) && (known(zeros) || !isinValid(s))) return zeros;
     const body = s.slice(2, 11).split("");
-    const opts = body.map(c => CONF[c] ? [c, CONF[c]] : [c]);
+    const opts = body.map(c => CONF[c] ? [c, ...CONF[c]] : [c]);
     let n = opts.reduce((a, o) => a * o.length, 1);
     let firstValid = null;
-    if (n <= 4096) {
+    if (n <= 60000) {
       for (let k = 0; k < n; k++) {
         let x = k, cand = cc;
         for (const o of opts) { cand += o[x % o.length]; x = Math.floor(x / o.length); }
@@ -163,7 +178,7 @@
     const out = [];
     let cur = null;
     const push = () => {
-      if (cur && cur.value > 0 && (cur.name || cur.isin)) out.push(cur);
+      if (cur && cur.value > 0 && (cur.name || cur.isin)) out.push({ ...cur, cands: [...new Set(cur.cands)] });
       cur = null;
     };
     for (const line of lines) {
@@ -179,11 +194,12 @@
       const curAmts = cand.filter(a => a.isCur);
       const pool = curAmts.length ? curAmts : cand.filter(a => /[.,]\d{2}$/.test(a.raw) || a.v >= 10);
       const best = pool.length ? pool.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+      const addC = () => { if (cur) cand.forEach(a => cur.cands.push(a.v)); };
 
       if (isin) {
         if (cur && (cur.isin || (cur.value && hasName))) push();
-        if (!cur) cur = { name: "", isin: "", value: 0 };
-        cur.isin = isin;
+        if (!cur) cur = { name: "", isin: "", value: 0, cands: [] };
+        cur.isin = isin; addC();
         if (hasName && !cur.name) cur.name = name;
         if (best && !cur.value) cur.value = best.v;
         continue;
@@ -193,13 +209,15 @@
           // neue Zeile mit Name: vorherige Position abschließen, wenn sie schon einen Wert hat
           if (cur.value) push();
         }
-        if (!cur) cur = { name: "", isin: "", value: 0 };
+        if (!cur) cur = { name: "", isin: "", value: 0, cands: [] };
+        addC();
         if (!cur.name) cur.name = name;
         else if (!cur.value && !cur.isin && best) cur.name = name; // vorige Zeile war nur eine Überschrift
         else if (!cur.value && name.length < 40 && !best) cur.name += " " + name;
         if (best && !cur.value) cur.value = best.v;
-      } else if (best && cur && !cur.value) {
-        cur.value = best.v;
+      } else if (cur && cand.length && (!cur.value || cur.cands.length < 8)) {
+        addC();
+        if (best && !cur.value) cur.value = best.v;
       }
     }
     push();
@@ -210,6 +228,144 @@
       if (!seen.has(key)) seen.set(key, p);
     });
     return [...seen.values()].map(p => ({ ...p, name: p.name.slice(0, 80) }));
+  }
+
+  // ---------- Tabellen-Erkennung über Wortpositionen ----------
+  // words: [{ t, x0, y0, x1, y1 }] aus der Texterkennung (Bildkoordinaten).
+  // Idee: Die Spalte "Kurswert"/"Marktwert" wird über die Überschrift gefunden. Jede Zahl in
+  // dieser Spalte ist eine Position; Name und ISIN stehen links in der Wertpapier-Spalte
+  // auf Höhe derselben Tabellenzeile.
+  const NOISE_LINE = /produkteinstufung|laufzeit|ansparplan|auszahlungsplan|konto|iban|wertsicherung|letzte durchf|wkn|handelsplatz|^\W*$/i;
+  const VALUE_HEAD = /^(kurswert|marktwert|gesamtwert|depotwert|positionswert|wert|betrag|bewertung)/i;
+  const NAME_HEAD = /^(wertpapier|bezeichnung|name|titel|instrument|position)/i;
+
+  function groupLines(words) {
+    const sorted = [...words].sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1));
+    const lines = [];
+    sorted.forEach(w => {
+      const yc = (w.y0 + w.y1) / 2, h = w.y1 - w.y0;
+      const line = lines.find(l => Math.abs(l.yc - yc) < Math.max(4, h * 0.45));
+      if (line) { line.words.push(w); line.yc = (line.yc * (line.words.length - 1) + yc) / line.words.length; }
+      else lines.push({ yc, words: [w] });
+    });
+    lines.forEach(l => { l.words.sort((a, b) => a.x0 - b.x0); l.text = l.words.map(w => w.t).join(" "); l.x0 = l.words[0].x0; });
+    return lines.sort((a, b) => a.yc - b.yc);
+  }
+
+  function parseLayout(words) {
+    words = (words || []).filter(w => w.t && w.t.trim());
+    if (words.length < 5) return [];
+    const num = w => {
+      const t = w.t.replace(/[€]|EUR/gi, "");
+      if (!/^[+-]?\d{1,3}([.\s']\d{3})*,\d{2,4}$|^[+-]?\d+,\d{2,4}$|^[+-]?\d{1,3}(,\d{3})*\.\d{2}$/.test(t)) return NaN;
+      if (/%/.test(w.t)) return NaN;
+      return parseAmount(t);
+    };
+    const nums = words.map(w => ({ ...w, v: num(w), xc: (w.x0 + w.x1) / 2, yc: (w.y0 + w.y1) / 2 })).filter(w => !isNaN(w.v));
+    if (nums.length < 1) return [];
+
+    // Spalte für den Positionswert
+    const heads = words.filter(w => VALUE_HEAD.test(w.t));
+    const headY = heads.length ? Math.min(...heads.map(h => h.y1)) : -1;
+    let col;
+    const head = heads.find(h => /^kurswert|^marktwert|^positionswert/i.test(h.t)) || heads.find(h => /^(gesamtwert|wert|betrag|bewertung)/i.test(h.t));
+    if (head) {
+      // Überschrift kann mehrere Wörter haben ("Kurswert aktuell in EUR"): rechts davon auf derselben Zeile mitnehmen
+      const same = words.filter(w => Math.abs((w.y0 + w.y1) / 2 - (head.y0 + head.y1) / 2) < 8 && w.x0 >= head.x0 && w.x0 - head.x1 < 200);
+      const right = Math.max(head.x1, ...same.map(w => w.x1));
+      col = n => n.x1 >= head.x0 + 5 && n.x0 <= right + 80 && n.y0 > head.y1 && !n.t.startsWith("+") && !n.t.startsWith("-");
+    } else {
+      // ohne Überschrift: die am weitesten rechts stehende, rechtsbündige Zahlenspalte ohne Vorzeichen
+      const plain = nums.filter(n => !/^[+-]/.test(n.t));
+      if (!plain.length) return [];
+      const maxX = Math.max(...plain.map(n => n.x1));
+      col = n => Math.abs(n.x1 - maxX) < 30 && !/^[+-]/.test(n.t);
+    }
+    let vals = nums.filter(col).sort((a, b) => a.yc - b.yc);
+    // doppelte Treffer in derselben Zeile entfernen
+    vals = vals.filter((v, i) => !vals.slice(0, i).some(u => Math.abs(u.yc - v.yc) < 6));
+    if (!vals.length) return [];
+
+    // Wertpapier-Spalte
+    const nameHead = words.find(w => NAME_HEAD.test(w.t) && (headY < 0 || Math.abs(w.y1 - headY) < 40));
+    const isinWords = words.filter(w => w.t.replace(/[^A-Za-z0-9]/g, "").length === 12 && fixIsin(w.t));
+    let nx0 = nameHead ? nameHead.x0 - 15 : (isinWords.length ? Math.min(...isinWords.map(w => w.x0)) - 15 : 0);
+    // rechte Grenze: nächste Überschrift rechts der Namensspalte oder die erste Zahlenspalte
+    let nx1;
+    if (nameHead) {
+      const nextHead = words.filter(w => Math.abs(w.y1 - nameHead.y1) < 12 && w.x0 > nameHead.x1 + 40).sort((a, b) => a.x0 - b.x0)[0];
+      nx1 = nextHead ? nextHead.x0 - 10 : Infinity;
+    } else {
+      nx1 = Math.min(...vals.map(v => v.x0)) - 10;
+      const leftNums = nums.filter(n => n.x0 > nx0 + 60 && n.x1 < nx1);
+      if (leftNums.length) nx1 = Math.min(nx1, Math.min(...leftNums.map(n => n.x0)) - 10);
+    }
+    const nameWords = words.filter(w => w.x0 >= nx0 && w.x0 < nx1 && (headY < 0 || w.y0 > headY));
+    const lines = groupLines(nameWords);
+
+    const gaps = vals.slice(1).map((v, i) => v.yc - vals[i].yc).sort((a, b) => a - b);
+    const rowH = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 60;
+
+    return vals.map((v, i) => {
+      const top = Math.max(i ? (vals[i - 1].yc + v.yc) / 2 : -Infinity, v.yc - 0.75 * rowH, headY);
+      const bot = Math.min(i < vals.length - 1 ? (v.yc + vals[i + 1].yc) / 2 : Infinity, v.yc + 0.6 * rowH);
+      const rowLines = lines.filter(l => l.yc >= top && l.yc <= bot);
+      let isin = "", isinLine = null;
+      for (const l of rowLines) {
+        for (const w of l.words) {
+          const c = w.t.replace(/[^A-Za-z0-9]/g, "");
+          if (c.length === 12 && /\d/.test(c.slice(2))) { const f = fixIsin(c); if (f) { isin = f; isinLine = l; break; } }
+        }
+        if (isin) break;
+      }
+      const candidates = rowLines.filter(l => l !== isinLine && !NOISE_LINE.test(l.text) && /[A-Za-zÄÖÜäöü]{2,}/.test(l.text));
+      // bevorzugt die Zeile direkt unter der ISIN, sonst die nächstgelegene zum Wert
+      let nameLine = null;
+      if (isinLine) nameLine = candidates.filter(l => l.yc > isinLine.yc).sort((a, b) => a.yc - b.yc)[0] || candidates.sort((a, b) => b.yc - a.yc)[0];
+      else nameLine = candidates.sort((a, b) => Math.abs(a.yc - v.yc) - Math.abs(b.yc - v.yc))[0];
+      const name = nameLine ? cleanName(nameLine.text).replace(/\s+/g, " ").trim() : "";
+      const cands = nums.filter(n => n.yc >= top && n.yc <= bot && n.x0 >= nx1 && !/^[+-]/.test(n.t))
+        .sort((a, b) => a.x0 - b.x0).map(n => n.v);
+      return { name: name || isin || "Unbekannte Position", isin, value: v.v, cands: [...new Set(cands)], layout: true };
+    }).filter(p => p.value > 0);
+  }
+
+  // Depot-Gesamtwert aus dem Screenshot lesen (zur Kontrolle der Summe)
+  function findTotal(text) {
+    let best = 0;
+    text.split(/\r?\n/).forEach(l => {
+      if (!/(gesamt|depotwert|depot\s*wert|summe|total|portfoliowert|depotvolumen|vermögen|kurswert)/i.test(l)) return;
+      amountsIn(l).filter(a => !a.isPct && !a.signed && !a.isQty).forEach(a => { if (a.v > best) best = a.v; });
+    });
+    return best;
+  }
+
+  // Einheitliche Wert-Spalte wählen: Depot-Auszüge haben meist mehrere Beträge je Zeile
+  // (Kurs, Kurswert, Einstandswert). Gewählt wird die Spalte, deren Summe am besten zum
+  // Depotwert passt, sonst die Spalte, die in den meisten Zeilen der größte Betrag ist.
+  function chooseColumn(positions, total) {
+    const lens = {};
+    positions.forEach(p => { const n = (p.cands || []).length; if (n >= 2) lens[n] = (lens[n] || 0) + 1; });
+    const L = +Object.keys(lens).sort((a, b) => lens[b] - lens[a])[0];
+    if (!L || lens[L] < 2) return { column: null };
+    const rows = positions.filter(p => p.cands && p.cands.length === L);
+    const others = positions.filter(p => !rows.includes(p)).reduce((a, p) => a + (p.value || 0), 0);
+    let k = null;
+    if (total > 0) {
+      let bestErr = 0.03;
+      for (let i = 0; i < L; i++) {
+        const sum = others + rows.reduce((a, p) => a + p.cands[i], 0);
+        const err = Math.abs(sum - total) / total;
+        if (err < bestErr) { bestErr = err; k = i; }
+      }
+    }
+    if (k === null) {
+      const votes = new Array(L).fill(0);
+      rows.forEach(p => votes[p.cands.indexOf(Math.max(...p.cands))]++);
+      k = votes.indexOf(Math.max(...votes));
+    }
+    rows.forEach(p => { p.value = p.cands[k]; });
+    return { column: k, length: L, matchedTotal: total > 0 && Math.abs(others + rows.reduce((a, p) => a + p.cands[k], 0) - total) / total < 0.03 };
   }
 
   function normalize(obj) {
@@ -273,5 +429,5 @@
       profileLabel: profileKey ? D.PROFILES[profileKey].label : null };
   }
 
-  window.DepotParse = { parseAmount, parseText, classify, isinValid, fixIsin, normalize, harvestIsins, attachIsins };
+  window.DepotParse = { parseAmount, parseText, classify, isinValid, fixIsin, normalize, harvestIsins, attachIsins, findTotal, chooseColumn, parseLayout };
 })();

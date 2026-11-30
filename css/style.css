@@ -208,3 +208,30 @@ th.num { text-align: right; }
   .tabs { width: 100%; }
   .tab { flex: 1; padding: 6px 4px; font-size: .82rem; }
 }
+
+/* Wert-Kandidaten, Summen-Check, Lightbox */
+.cands { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; margin-top: 4px; max-width: 160px; margin-left: auto; }
+.cand { font: inherit; font-size: .7rem; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; }
+.cand:hover { border-color: var(--accent); color: var(--text); }
+.cand.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.total-check { padding: 8px 12px; border-radius: 8px; font-size: .88rem; margin: 10px 0 0; }
+.total-check.ok { background: var(--good-soft); }
+.total-check.warn { background: var(--warn-soft); }
+.thumb img { cursor: zoom-in; }
+.lightbox { border: 0; padding: 0; max-width: 95vw; max-height: 92vh; background: transparent; }
+.lightbox::backdrop { background: rgba(0,0,0,.75); }
+.lightbox img { display: block; max-width: 95vw; max-height: 92vh; object-fit: contain; border-radius: 8px; cursor: zoom-out; }
+@media (max-width: 760px) { .cands { justify-content: flex-start; margin-left: 0; max-width: none; } }
+
+/* Ansichtsumschalter und Look-through */
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 8px; padding: 3px; gap: 2px; }
+.seg-btn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .8rem; font-weight: 600; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+.seg-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+#barsPositions { margin-top: 10px; }
+.bar-track { display: flex; }
+.bar-fill.direct { background: var(--accent); border-radius: 99px 0 0 99px; }
+.bar-fill.via { background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 0 99px 99px 0; }
+.look-legend { display: flex; gap: 14px; font-size: .8rem; color: var(--muted); margin-top: 10px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.sw.direct { background: var(--accent); }
+.sw.via { background: color-mix(in srgb, var(--accent) 45%, transparent); }

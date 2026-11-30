@@ -44,7 +44,7 @@
           <div class="engine">
             <span class="label">Erkennung mit</span>
             <label class="radio"><input type="radio" name="engine" value="ocr" checked> Texterkennung im Browser (kostenlos)</label>
-            <label class="radio"><input type="radio" name="engine" value="ai"> KI (Claude, eigener API-Key, genauer)</label>
+            <label class="radio"><input type="radio" name="engine" value="ai"> KI (Claude, eigener API-Key, deutlich genauer)</label>
           </div>
           <div id="aiSettings" class="ai-settings" hidden>
             <label>Anthropic API-Key
@@ -58,6 +58,7 @@
             <span id="ocrStatus" class="muted small"></span>
           </div>
           <progress id="ocrProgress" max="1" value="0" hidden></progress>
+          <p class="muted small">Tipp: Die kostenlose Erkennung liest Zahlen am besten aus scharfen Screenshots ohne Verkleinerung. Unter jedem Wert kannst du die anderen erkannten Zahlen der Zeile antippen.</p>
         </div>
 
         <div class="card">
@@ -85,6 +86,7 @@
             <button id="btnClear" class="btn small danger">Alle löschen</button>
           </div>
         </div>
+        <p id="totalCheck" class="total-check" hidden></p>
         <p class="muted small">Region und Branche werden automatisch zugeordnet (bekannte ETFs werden nach ihrem Index aufgeteilt). Bei Bedarf hier manuell festlegen.</p>
         <div class="table-scroll">
           <table class="positions" id="posTable">
@@ -128,8 +130,17 @@
           <table class="breakdown" id="tblClass"></table>
         </div>
         <div class="card">
-          <h2>Einzelpositionen</h2>
+          <div class="card-head">
+            <h2>Einzelpositionen</h2>
+            <div class="seg" role="tablist" aria-label="Ansicht">
+              <button class="seg-btn active" data-view="depot">Im Depot</button>
+              <button class="seg-btn" data-view="look">In Fonds enthalten</button>
+            </div>
+          </div>
+          <p class="muted small" id="lookNote" hidden>Durchgerechnet: Einzeltitel aus allen Fonds und ETFs zusammengezählt, plus direkt gehaltene Aktien. Die Fonds-Inhalte sind Näherungen aus den größten Titeln des jeweiligen Index (Stand ca. 2026). Aktiv gemanagte oder nachhaltig gefilterte Fonds können abweichen.</p>
           <div class="bars" id="barsPositions"></div>
+          <div class="look-legend" id="lookLegend" hidden><span><i class="sw direct"></i>direkt gehalten</span><span><i class="sw via"></i>über Fonds/ETFs</span></div>
+          <p class="muted small" id="lookRest" hidden></p>
         </div>
       </div>
       <div class="card">
@@ -214,11 +225,13 @@
     </footer>
   </div>
 
+  <dialog id="lightbox" class="lightbox" aria-label="Screenshot"><img id="lightboxImg" alt="Screenshot groß"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
   <script src="js/data.js"></script>
+  <script src="js/holdings.js"></script>
   <script src="js/parse.js"></script>
   <script src="js/ai.js"></script>
   <script src="js/app.js"></script>
