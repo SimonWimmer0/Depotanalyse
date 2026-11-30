@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Depotanalyse</title>
+  <meta name="description" content="Screenshots eines Depots einfügen und eine Übersicht nach Regionen, Branchen und Einzelpositionen erhalten.">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M16 2 A14 14 0 0 1 30 16 L16 16 Z' fill='%23f2a33a'/></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"></span>
+        <span>Depotanalyse</span>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="import" role="tab">1. Import</button>
+        <button class="tab" data-tab="overview" role="tab">2. Übersicht</button>
+        <button class="tab" data-tab="proposal" role="tab">3. Vorschlag</button>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="disclaimer" role="note">
+      <strong>Keine Anlageberatung.</strong> Diese Seite ist ein privates Analyse-Werkzeug. Alle Auswertungen, Vorschläge und Hinweise sind allgemeine, unverbindliche Informationen auf Basis von Näherungswerten und ersetzen keine individuelle Beratung. Alle Daten bleiben in deinem Browser.
+    </div>
+
+    <!-- ============ IMPORT ============ -->
+    <section id="tab-import" class="panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Screenshots einfügen</h2>
+          <p class="muted">Bild hier hineinziehen, mit <kbd>Strg</kbd>+<kbd>V</kbd> einfügen oder auswählen. Mehrere Screenshots sind möglich.</p>
+          <label id="dropzone" class="dropzone" tabindex="0">
+            <input type="file" id="fileInput" accept="image/*" multiple hidden>
+            <span class="dz-icon" aria-hidden="true">⬆</span>
+            <span>Screenshot ablegen oder <u>Datei wählen</u></span>
+          </label>
+          <div id="thumbs" class="thumbs"></div>
+
+          <div class="engine">
+            <span class="label">Erkennung mit</span>
+            <label class="radio"><input type="radio" name="engine" value="ocr" checked> Texterkennung im Browser (kostenlos)</label>
+            <label class="radio"><input type="radio" name="engine" value="ai"> KI (Claude, eigener API-Key, genauer)</label>
+          </div>
+          <div id="aiSettings" class="ai-settings" hidden>
+            <label>Anthropic API-Key
+              <input type="password" id="apiKey" placeholder="sk-ant-…" autocomplete="off">
+            </label>
+            <label class="check"><input type="checkbox" id="rememberKey"> Key in diesem Browser speichern</label>
+            <p class="muted small">Der Key wird nur direkt an api.anthropic.com gesendet. Die Screenshots werden dafür an Anthropic übertragen.</p>
+          </div>
+          <div class="row">
+            <button id="btnRecognize" class="btn primary" disabled>Positionen erkennen</button>
+            <span id="ocrStatus" class="muted small"></span>
+          </div>
+          <progress id="ocrProgress" max="1" value="0" hidden></progress>
+        </div>
+
+        <div class="card">
+          <h2>Weitere Wege</h2>
+          <p class="muted">Positionen als Text einfügen (z.&nbsp;B. aus einer CSV-Datei oder kopiert aus dem Online-Banking). Eine Zeile pro Position: <code>Name; ISIN; Wert</code></p>
+          <textarea id="pasteText" rows="7" placeholder="iShares Core MSCI World; IE00B4L5Y983; 12.500,00&#10;Apple Inc.; US0378331005; 3.200,50&#10;Erste Group Bank; AT0000652011; 1.850"></textarea>
+          <div class="row">
+            <button id="btnParseText" class="btn">Text übernehmen</button>
+            <button id="btnDemo" class="btn ghost">Beispieldepot laden</button>
+          </div>
+          <details class="ocr-raw">
+            <summary>Erkannter Rohtext</summary>
+            <pre id="rawText" class="muted small">Noch nichts erkannt.</pre>
+          </details>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Positionen prüfen und korrigieren</h2>
+          <div class="row tight">
+            <button id="btnAddRow" class="btn small">+ Position</button>
+            <button id="btnExport" class="btn small ghost">Exportieren</button>
+            <label class="btn small ghost">Importieren<input type="file" id="importJson" accept="application/json" hidden></label>
+            <button id="btnClear" class="btn small danger">Alle löschen</button>
+          </div>
+        </div>
+        <p class="muted small">Region und Branche werden automatisch zugeordnet (bekannte ETFs werden nach ihrem Index aufgeteilt). Bei Bedarf hier manuell festlegen.</p>
+        <div class="table-scroll">
+          <table class="positions" id="posTable">
+            <thead>
+              <tr>
+                <th>Name</th><th>ISIN</th><th>Art</th><th>Region</th><th>Branche</th><th class="num">Wert (€)</th><th class="num">Anteil</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot>
+              <tr><td colspan="5"><strong>Summe</strong></td><td class="num" id="sumValue">0</td><td class="num">100 %</td><td></td></tr>
+            </tfoot>
+          </table>
+        </div>
+        <p id="emptyHint" class="empty">Noch keine Positionen. Füge einen Screenshot ein oder lade das Beispieldepot.</p>
+        <div class="row end">
+          <button class="btn primary" data-goto="overview">Zur Übersicht →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ OVERVIEW ============ -->
+    <section id="tab-overview" class="panel">
+      <div class="kpis" id="kpis"></div>
+      <div class="grid-2">
+        <div class="card chart-card">
+          <h2>Regionen</h2>
+          <div class="chart-wrap"><canvas id="chartRegion"></canvas></div>
+          <table class="breakdown" id="tblRegion"></table>
+        </div>
+        <div class="card chart-card">
+          <h2>Branchen</h2>
+          <div class="chart-wrap"><canvas id="chartSector"></canvas></div>
+          <table class="breakdown" id="tblSector"></table>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card chart-card">
+          <h2>Anlageklassen</h2>
+          <div class="chart-wrap"><canvas id="chartClass"></canvas></div>
+          <table class="breakdown" id="tblClass"></table>
+        </div>
+        <div class="card">
+          <h2>Einzelpositionen</h2>
+          <div class="bars" id="barsPositions"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Hinweise zum Depot <span class="tag">unverbindlich</span></h2>
+        <ul class="insights" id="insights"></ul>
+      </div>
+    </section>
+
+    <!-- ============ PROPOSAL ============ -->
+    <section id="tab-proposal" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Deine Angaben</h2>
+          <form id="proposalForm" class="form">
+            <label>Risikobereitschaft
+              <select id="pRisk">
+                <option value="konservativ">Konservativ: Sicherheit vor Rendite</option>
+                <option value="ausgewogen" selected>Ausgewogen</option>
+                <option value="wachstum">Wachstum</option>
+                <option value="offensiv">Offensiv: hohe Schwankungen ok</option>
+              </select>
+            </label>
+            <label>Anlagehorizont
+              <select id="pHorizon">
+                <option value="3">bis 3 Jahre</option>
+                <option value="7">3 bis 10 Jahre</option>
+                <option value="15" selected>10 bis 20 Jahre</option>
+                <option value="25">über 20 Jahre</option>
+              </select>
+            </label>
+            <div class="form-2">
+              <label>Zusätzlicher Einmalbetrag (€)
+                <input type="number" id="pLump" min="0" step="100" value="0">
+              </label>
+              <label>Monatliche Sparrate (€)
+                <input type="number" id="pMonthly" min="0" step="25" value="300">
+              </label>
+            </div>
+            <label>Notgroschen vorhanden?
+              <select id="pEmergency">
+                <option value="ja" selected>Ja, außerhalb des Depots</option>
+                <option value="nein">Nein</option>
+              </select>
+            </label>
+            <fieldset class="prefs">
+              <legend>Vorlieben</legend>
+              <label class="check"><input type="checkbox" id="pEsg"> Nachhaltige Varianten bevorzugen</label>
+              <label class="check"><input type="checkbox" id="pSimple" checked> Möglichst einfach (wenige ETFs)</label>
+              <label class="check"><input type="checkbox" id="pGold"> Gold als Beimischung</label>
+            </fieldset>
+            <button type="submit" class="btn primary">Vorschlag erstellen</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Zielaufteilung</h2>
+          <div class="chart-wrap"><canvas id="chartTarget"></canvas></div>
+          <div id="targetTable"></div>
+        </div>
+      </div>
+
+      <div class="card" id="proposalResult" hidden>
+        <h2>Veranlagungsvorschlag <span class="tag">Beispiel, keine Anlageberatung</span></h2>
+        <div id="proposalBody"></div>
+      </div>
+
+      <div class="card" id="projectionCard" hidden>
+        <h2>Mögliche Entwicklung</h2>
+        <p class="muted small">Rechenbeispiel mit angenommenen, gleichbleibenden Renditen vor Kosten und Steuern. Tatsächliche Ergebnisse können deutlich abweichen, auch Verluste sind möglich.</p>
+        <div class="chart-wrap wide"><canvas id="chartProjection"></canvas></div>
+      </div>
+
+      <div class="card" id="aiCard" hidden>
+        <h2>KI-Einschätzung <span class="tag">optional, unverbindlich</span></h2>
+        <p class="muted small">Schickt die Übersicht (ohne Screenshots) und deine Angaben an Claude und holt eine allgemeine, unverbindliche Einschätzung. Benötigt den API-Key aus Schritt 1.</p>
+        <button id="btnAiOpinion" class="btn">Einschätzung holen</button>
+        <div id="aiOpinion" class="ai-opinion"></div>
+      </div>
+    </section>
+
+    <footer class="footer muted small">
+      Werte zu ETFs sind gerundete Näherungen der Index-Zusammensetzung und können veralten. Keine Gewähr für Richtigkeit. Keine Anlageberatung, keine Aufforderung zum Kauf oder Verkauf von Wertpapieren.
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/parse.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
