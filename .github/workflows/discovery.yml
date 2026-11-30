@@ -1,0 +1,11 @@
+name: discovery
+on:
+  push:
+    branches: [discovery]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests
+      - run: python pipeline/discover.py
